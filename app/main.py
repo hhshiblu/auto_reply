@@ -69,6 +69,7 @@ async def _process_comment_event(value: dict[str, Any]) -> None:
         "post_context": "",
         "parent_comment_text": "",
         "intent": "",
+        "reaction_type": "NONE",
         "should_reply": False,
         "should_react": False,
         "skip_reason": "",

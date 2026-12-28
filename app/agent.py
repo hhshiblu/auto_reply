@@ -68,8 +68,14 @@ Classification Rules:
    - Any playful/funny question or comment about the post caption, or a direct @mention.
    - Give a short, witty, caption-aware reply (1–6 words + emoji) matching the examples above.
 
+Reaction Rules ("reaction"):
+- "HAHA": Funny, laughing, teasing, or humorous comments ("😂😂😂", "Hahaha", "দুষ্ট", "বজ্জাত", "চাপাবাজ", funny jokes).
+- "LOVE": Loving, cute, sweet, appreciative, or Mashallah comments ("Cute", "So sweet", "মাশাআল্লাহ", "❤️❤️", "🥰🥰", "Good morning").
+- "CARE": Caring, empathetic, concerned, or soft/emotional comments ("শীত লাগে", "আহারে", "বাচ্চাটা", "🥹", "কেমন আছে", "সাবধানে থেকো").
+- "NONE": Simple, neutral, or factual questions (e.g. location/general questions) where no reaction is needed.
+
 Respond ONLY with valid JSON (no markdown fences, no extra text):
-{"intent": "skip" | "praise" | "location" | "question", "reply": "..."}"""
+{"intent": "skip" | "praise" | "location" | "question", "reaction": "HAHA" | "LOVE" | "CARE" | "NONE", "reply": "..."}"""
 
 
 class CommentState(TypedDict):
@@ -85,6 +91,7 @@ class CommentState(TypedDict):
     post_context: str
     parent_comment_text: str
     intent: str
+    reaction_type: str
     should_reply: bool
     should_react: bool
     skip_reason: str
@@ -178,13 +185,17 @@ def _parse_router_json(raw: str) -> dict[str, str]:
     try:
         data = json.loads(cleaned)
         if isinstance(data, dict):
+            reaction = str(data.get("reaction", "NONE")).upper().strip()
+            if reaction not in {"HAHA", "LOVE", "CARE", "NONE"}:
+                reaction = "NONE"
             return {
                 "intent": str(data.get("intent", "skip")).lower().strip(),
+                "reaction": reaction,
                 "reply": str(data.get("reply", "")).strip(),
             }
     except json.JSONDecodeError:
         logger.warning("Failed to parse router JSON: %s", raw)
-    return {"intent": "skip", "reply": ""}
+    return {"intent": "skip", "reaction": "NONE", "reply": ""}
 
 
 async def classify_and_plan_node(state: CommentState) -> dict[str, Any]:
@@ -224,11 +235,13 @@ async def classify_and_plan_node(state: CommentState) -> dict[str, Any]:
     )
     parsed = _parse_router_json(str(response.content))
     intent = parsed["intent"]
+    reaction_type = parsed["reaction"]
     reply_text = parsed["reply"]
 
     if intent == "skip" or not reply_text:
         return {
             "intent": "skip",
+            "reaction_type": "NONE",
             "should_reply": False,
             "should_react": False,
             "reply_text": "",
@@ -237,18 +250,20 @@ async def classify_and_plan_node(state: CommentState) -> dict[str, Any]:
 
     return {
         "intent": intent,
+        "reaction_type": reaction_type,
         "should_reply": True,
-        "should_react": intent == "praise",
+        "should_react": reaction_type != "NONE",
         "reply_text": reply_text,
         "skip_reason": "",
     }
 
 
 async def execute_actions_node(state: CommentState) -> dict[str, Any]:
-    """Execute Facebook reaction (for praise) and post the reply comment."""
+    """Execute Facebook reaction (HAHA/LOVE/CARE) and post the reply comment."""
     comment_id = state["comment_id"]
-    if state.get("should_react"):
-        await fb_client.react_to_comment(comment_id, "LOVE")
+    reaction_type = state.get("reaction_type", "NONE")
+    if state.get("should_react") and reaction_type != "NONE":
+        await fb_client.react_to_comment(comment_id, reaction_type)
 
     reply_text = state.get("reply_text", "").strip()
     if not state.get("should_reply") or not reply_text:

@@ -64,21 +64,17 @@ class FacebookGraphClient:
             return data
 
     async def react_to_comment(self, comment_id: str, reaction_type: str = "LOVE") -> bool:
-        """Add a reaction (e.g. LOVE) to a Facebook comment, falling back to /likes if needed."""
-        if not comment_id or not settings.fb_page_access_token:
+        """Add a reaction (HAHA, LOVE, CARE) to a Facebook comment, falling back to /likes if needed."""
+        if not comment_id or not settings.fb_page_access_token or reaction_type == "NONE":
             return False
-        params = self._auth_params()
+        params = {**self._auth_params(), "type": reaction_type}
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(
-                f"{self.base_url}/{comment_id}/reactions",
-                params=params,
-                json={"type": reaction_type},
-            )
+            resp = await client.post(f"{self.base_url}/{comment_id}/reactions", params=params)
             if resp.status_code in (200, 201):
                 logger.info("Reacted (%s) to comment %s", reaction_type, comment_id)
                 return True
-            # Fallback to /likes if /reactions is not supported for this comment object
-            like_resp = await client.post(f"{self.base_url}/{comment_id}/likes", params=params)
+            logger.info("Comment /reactions (%s) returned %s %s; trying /likes fallback", reaction_type, resp.status_code, resp.text)
+            like_resp = await client.post(f"{self.base_url}/{comment_id}/likes", params=self._auth_params())
             if like_resp.status_code in (200, 201):
                 logger.info("Liked comment %s (fallback from %s)", comment_id, reaction_type)
                 return True
