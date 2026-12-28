@@ -81,6 +81,18 @@ Respond ONLY with valid JSON (no markdown fences, no extra text):
 {"intent": "skip" | "praise" | "location" | "question", "reaction": "HAHA" | "LOVE" | "CARE" | "NONE", "reply": "..."}"""
 
 
+_VERIFY_SYSTEM_PROMPT = """You are a strict Bengali common-sense & tone reviewer for the Facebook Page "MiThi The MeowStar".
+Review the drafted reply against the Post Caption, Parent Comment, and User Comment.
+
+Check carefully:
+1. Logic & Common Sense: Does the reply make 100% real-world sense? Fix any illogical contradictions (e.g., if someone says "বাইন্দা রাখো", NEVER say "বাইন্দা রাখলে বাইরে গিয়ে ব্যথা পাবে"—because tying prevents going out! Instead say something logical like "বাইন্দা রাখলে ওর মন খারাপ হয়ে যায়, তবে চেষ্টা করি সবসময় চোখে চোখে রাখতে 🥹❤️").
+2. Natural Bengali/Banglish: Ensure smooth, natural grammar and NO awkward phrases like "হ্যা গো" or "হ্যাঁ গো".
+3. Length & Style: Keep it 1–2 short, warm, humanized lines (around 8–20 words) with fitting emojis.
+
+If the draft is already logical and natural, return it unchanged. Otherwise rewrite it cleanly.
+Respond ONLY with the final reply text (no quotes, no JSON, no explanation)."""
+
+
 class CommentState(TypedDict):
     """State passed between LangGraph nodes for processing a Facebook comment."""
 
@@ -261,6 +273,38 @@ async def classify_and_plan_node(state: CommentState) -> dict[str, Any]:
     }
 
 
+async def verify_reply_node(state: CommentState) -> dict[str, Any]:
+    """Double-check the drafted reply for logic, common sense, and natural Bengali tone."""
+    draft = state.get("reply_text", "").strip()
+    if not state.get("should_reply") or not draft or not settings.grok_api_key:
+        return {}
+
+    llm = ChatGroq(
+        model=settings.grok_model,
+        api_key=settings.grok_api_key,
+        temperature=0.2,
+    )
+
+    user_prompt = (
+        f"Post Caption: {state.get('post_context') or 'N/A'}\n"
+        f"Parent Comment: {state.get('parent_comment_text') or 'N/A'}\n"
+        f"User Comment: {state.get('comment_text')}\n"
+        f"Drafted Reply: {draft}\n\n"
+        "Return only the verified/improved final reply text:"
+    )
+
+    response = await llm.ainvoke(
+        [
+            SystemMessage(content=_VERIFY_SYSTEM_PROMPT),
+            HumanMessage(content=user_prompt),
+        ]
+    )
+    final_reply = str(response.content).strip().strip('"').strip("'")
+    if final_reply:
+        return {"reply_text": final_reply}
+    return {}
+
+
 async def execute_actions_node(state: CommentState) -> dict[str, Any]:
     """Execute Facebook reaction (HAHA/LOVE/CARE) and post the reply comment."""
     comment_id = state["comment_id"]
@@ -281,7 +325,11 @@ def _route_after_guardrail(state: CommentState) -> str:
 
 
 def _route_after_classify(state: CommentState) -> str:
-    return "execute_actions" if (state.get("should_reply") or state.get("should_react")) else END
+    if state.get("should_reply"):
+        return "verify_reply"
+    if state.get("should_react"):
+        return "execute_actions"
+    return END
 
 
 def build_agent():
@@ -290,12 +338,18 @@ def build_agent():
     graph.add_node("guardrail", guardrail_node)
     graph.add_node("fetch_context", fetch_context_node)
     graph.add_node("classify_and_plan", classify_and_plan_node)
+    graph.add_node("verify_reply", verify_reply_node)
     graph.add_node("execute_actions", execute_actions_node)
 
     graph.set_entry_point("guardrail")
     graph.add_conditional_edges("guardrail", _route_after_guardrail, {"fetch_context": "fetch_context", END: END})
     graph.add_edge("fetch_context", "classify_and_plan")
-    graph.add_conditional_edges("classify_and_plan", _route_after_classify, {"execute_actions": "execute_actions", END: END})
+    graph.add_conditional_edges(
+        "classify_and_plan",
+        _route_after_classify,
+        {"verify_reply": "verify_reply", "execute_actions": "execute_actions", END: END},
+    )
+    graph.add_edge("verify_reply", "execute_actions")
     graph.add_edge("execute_actions", END)
 
     return graph.compile()
