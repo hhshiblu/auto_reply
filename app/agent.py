@@ -24,14 +24,10 @@ _CASUAL_GREETINGS = {
     "hy",
     "ok",
     "okay",
-    "haha",
-    "hahaha",
-    "lol",
     "হাই",
     "হ্যালো",
     "হেলো",
     "ওকে",
-    "হাহা",
 }
 
 _ROUTER_SYSTEM_PROMPT = """You are the owner/admin of the Facebook Page "MiThi The MeowStar" (about a cute, mischievous cat named Mithi / মিঠি).
