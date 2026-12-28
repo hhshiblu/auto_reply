@@ -63,22 +63,20 @@ class FacebookGraphClient:
             logger.info("Successfully replied to comment %s -> reply_id=%s", comment_id, data.get("id"))
             return data
 
-    async def react_to_comment(self, comment_id: str, reaction_type: str = "LOVE") -> bool:
-        """Add a reaction (HAHA, LOVE, CARE) to a Facebook comment, falling back to /likes if needed."""
+    async def react_to_comment(self, comment_id: str, reaction_type: str = "LIKE") -> bool:
+        """Like a Facebook comment via /{comment_id}/likes.
+
+        Note: Meta Graph API only supports standard Like on comments (POST /{comment_id}/reactions
+        for HAHA/LOVE/CARE is disallowed by Meta).
+        """
         if not comment_id or not settings.fb_page_access_token or reaction_type == "NONE":
             return False
-        params = {**self._auth_params(), "type": reaction_type}
         async with httpx.AsyncClient(timeout=10.0) as client:
-            resp = await client.post(f"{self.base_url}/{comment_id}/reactions", params=params)
-            if resp.status_code in (200, 201):
-                logger.info("Reacted (%s) to comment %s", reaction_type, comment_id)
-                return True
-            logger.info("Comment /reactions (%s) returned %s %s; trying /likes fallback", reaction_type, resp.status_code, resp.text)
             like_resp = await client.post(f"{self.base_url}/{comment_id}/likes", params=self._auth_params())
             if like_resp.status_code in (200, 201):
-                logger.info("Liked comment %s (fallback from %s)", comment_id, reaction_type)
+                logger.info("Liked comment %s (intent reaction=%s)", comment_id, reaction_type)
                 return True
-            logger.warning("Failed to react to comment %s: %s %s", comment_id, resp.status_code, resp.text)
+            logger.warning("Failed to like comment %s: %s %s", comment_id, like_resp.status_code, like_resp.text)
             return False
 
 
