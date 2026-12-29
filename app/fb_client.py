@@ -18,18 +18,24 @@ class FacebookGraphClient:
         return {"access_token": settings.fb_page_access_token}
 
     async def get_post_context(self, post_id: str) -> str:
-        """Fetch the caption/message or story text of a Facebook post."""
+        """Fetch the caption/message, story, and attachment text of a Facebook post."""
         if not post_id or not settings.fb_page_access_token:
             return ""
         url = f"{self.base_url}/{post_id}"
-        params = {**self._auth_params(), "fields": "message,story"}
+        params = {**self._auth_params(), "fields": "message,story,attachments{title,description}"}
         async with httpx.AsyncClient(timeout=10.0) as client:
             resp = await client.get(url, params=params)
             if resp.status_code != 200:
                 logger.warning("Failed to fetch post %s: %s %s", post_id, resp.status_code, resp.text)
                 return ""
             data = resp.json()
-            return data.get("message") or data.get("story") or ""
+            parts = [p for p in (data.get("message"), data.get("story")) if p]
+            for att in (data.get("attachments") or {}).get("data", []):
+                for key in ("title", "description"):
+                    val = att.get(key)
+                    if val and val not in parts:
+                        parts.append(val)
+            return "\n".join(parts)
 
     async def get_comment_details(self, comment_id: str) -> dict[str, Any]:
         """Fetch comment message, sender, parent comment, and mention tags."""
