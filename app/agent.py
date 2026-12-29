@@ -224,6 +224,7 @@ async def classify_and_plan_node(state: CommentState) -> dict[str, Any]:
         model=settings.grok_model,
         api_key=settings.grok_api_key,
         temperature=0.3,
+        max_tokens=150,
     )
 
     context_parts = []
@@ -284,6 +285,7 @@ async def verify_reply_node(state: CommentState) -> dict[str, Any]:
         model=settings.grok_model,
         api_key=settings.grok_api_key,
         temperature=0.2,
+        max_tokens=150,
     )
 
     user_prompt = (
