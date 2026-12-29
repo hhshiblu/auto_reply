@@ -221,7 +221,7 @@ def _parse_router_json(raw: str) -> dict[str, str]:
 _FALLBACK_MODELS = ("llama-3.1-8b-instant",)
 
 
-async def _invoke_with_fallback(messages: list[Any], temperature: float, max_tokens: int = 150) -> Any:
+async def _invoke_with_fallback(messages: list[Any], temperature: float, max_tokens: int = 600) -> Any:
     """Invoke primary Groq model, falling back to high-RPD models on 429 RateLimitError."""
     candidates = [settings.grok_model] + [m for m in _FALLBACK_MODELS if m != settings.grok_model]
     last_err: Exception | None = None
@@ -276,7 +276,7 @@ async def classify_and_plan_node(state: CommentState) -> dict[str, Any]:
             HumanMessage(content=user_prompt),
         ],
         temperature=0.65,
-        max_tokens=150,
+        max_tokens=600,
     )
     parsed = _parse_router_json(str(response.content))
     intent = parsed["intent"]
@@ -324,7 +324,7 @@ async def verify_reply_node(state: CommentState) -> dict[str, Any]:
                 HumanMessage(content=user_prompt),
             ],
             temperature=0.2,
-            max_tokens=150,
+            max_tokens=600,
         )
         final_reply = str(response.content).strip().strip('"').strip("'")
         if final_reply:
