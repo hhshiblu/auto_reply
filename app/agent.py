@@ -3,6 +3,7 @@ import logging
 import re
 from typing import Any, TypedDict
 
+from groq import RateLimitError
 from langchain_core.messages import HumanMessage, SystemMessage
 from langchain_groq import ChatGroq
 from langgraph.graph import END, StateGraph
@@ -217,18 +218,40 @@ def _parse_router_json(raw: str) -> dict[str, str]:
     return {"intent": "skip", "reaction": "NONE", "reply": ""}
 
 
+_FALLBACK_MODELS = ("llama-3.1-8b-instant",)
+
+
+async def _invoke_with_fallback(messages: list[Any], temperature: float, max_tokens: int = 150) -> Any:
+    """Invoke primary Groq model, falling back to high-RPD models on 429 RateLimitError."""
+    candidates = [settings.grok_model] + [m for m in _FALLBACK_MODELS if m != settings.grok_model]
+    last_err: Exception | None = None
+    for model_name in candidates:
+        try:
+            llm = ChatGroq(
+                model=model_name,
+                api_key=settings.grok_api_key,
+                temperature=temperature,
+                max_tokens=max_tokens,
+            )
+            return await llm.ainvoke(messages)
+        except RateLimitError as err:
+            logger.warning("Groq rate limit on %s, trying fallback: %s", model_name, err)
+            last_err = err
+        except Exception as err:
+            if "model_not_found" in str(err):
+                logger.warning("Fallback model %s unavailable, skipping", model_name)
+                last_err = err
+                continue
+            raise
+    if last_err:
+        raise last_err
+
+
 async def classify_and_plan_node(state: CommentState) -> dict[str, Any]:
     """Classify the comment intent and generate a formal reply/reaction plan."""
     if not settings.grok_api_key:
         logger.error("GROK_API_KEY is not set; cannot classify or generate reply.")
         return {"should_reply": False, "should_react": False, "skip_reason": "Missing GROK_API_KEY"}
-
-    llm = ChatGroq(
-        model=settings.grok_model,
-        api_key=settings.grok_api_key,
-        temperature=0.65,
-        max_tokens=150,
-    )
 
     context_parts = []
     if state.get("post_context"):
@@ -247,11 +270,13 @@ async def classify_and_plan_node(state: CommentState) -> dict[str, Any]:
         f"New Comment from {sender}:\n{state['comment_text']}"
     )
 
-    response = await llm.ainvoke(
+    response = await _invoke_with_fallback(
         [
             SystemMessage(content=_ROUTER_SYSTEM_PROMPT),
             HumanMessage(content=user_prompt),
-        ]
+        ],
+        temperature=0.65,
+        max_tokens=150,
     )
     parsed = _parse_router_json(str(response.content))
     intent = parsed["intent"]
@@ -284,13 +309,6 @@ async def verify_reply_node(state: CommentState) -> dict[str, Any]:
     if not state.get("should_reply") or not draft or not settings.grok_api_key:
         return {}
 
-    llm = ChatGroq(
-        model=settings.grok_model,
-        api_key=settings.grok_api_key,
-        temperature=0.2,
-        max_tokens=150,
-    )
-
     user_prompt = (
         f"Post Caption: {state.get('post_context') or 'N/A'}\n"
         f"Parent Comment: {state.get('parent_comment_text') or 'N/A'}\n"
@@ -299,15 +317,20 @@ async def verify_reply_node(state: CommentState) -> dict[str, Any]:
         "Return only the verified/improved final reply text:"
     )
 
-    response = await llm.ainvoke(
-        [
-            SystemMessage(content=_VERIFY_SYSTEM_PROMPT),
-            HumanMessage(content=user_prompt),
-        ]
-    )
-    final_reply = str(response.content).strip().strip('"').strip("'")
-    if final_reply:
-        return {"reply_text": final_reply}
+    try:
+        response = await _invoke_with_fallback(
+            [
+                SystemMessage(content=_VERIFY_SYSTEM_PROMPT),
+                HumanMessage(content=user_prompt),
+            ],
+            temperature=0.2,
+            max_tokens=150,
+        )
+        final_reply = str(response.content).strip().strip('"').strip("'")
+        if final_reply:
+            return {"reply_text": final_reply}
+    except Exception as err:
+        logger.warning("verify_reply skipped due to error (using draft): %s", err)
     return {}
 
 

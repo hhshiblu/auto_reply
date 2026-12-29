@@ -12,7 +12,7 @@ class Settings(BaseSettings):
     fb_graph_api_version: str = "v21.0"
 
     grok_api_key: str = ""
-    grok_model: str = "llama-3.3-70b-versatile"
+    grok_model: str = "openai/gpt-oss-20b"
 
     page_system_prompt: str = (
         "You are a helpful, polite social media assistant for our Facebook Page. "
